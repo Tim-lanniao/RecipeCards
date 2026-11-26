@@ -167,7 +167,9 @@ def request_json(job, stage, system, text, schema, output_tokens, metrics, image
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {
-                    "name": "recipe" if schema is SCHEMA else "notes",
+                    "name": {"recipe": "recipe", "notes": "notes", "review": "action_review"}.get(
+                        stage, "recipe" if schema is SCHEMA else "notes"
+                    ),
                     "strict": True,
                     "schema": schema,
                 },
@@ -258,6 +260,74 @@ def author_recipe_lines(lines):
         and r.get("origin") != "参考资料画面"
         and any(t["start"] < r["end"] and r["start"] < t["end"] for t in markers)
     ]
+
+
+TRIAL = re.compile(
+    r"失败|手抖|不够均匀|缠住|纠缠|成了.{0,3}团|结成.{0,3}团|没成功|翻车|重做|补救|换上.{0,6}工具"
+)
+CORRECTION = re.compile(r"流速|换上|快[速搅]|飞速|成型|成形|小嘴|轻轻|慢慢|拨弄|转.{0,2}[大中小]火|不宜久")
+REVIEW = object_schema(
+    {"findings": {"type": "array", "items": object_schema({"text": STRING, "evidence_ids": STRINGS})}}
+)
+REVIEW_PROMPT = """你替要照着做菜的人复核教材，只看提供的原句。写一至三条很短的实用提示。
+一条交代真实失败现象、成因和最后奏效的操作，例如如何控制速度以及何时改火。再单独比较操作口述和片尾文字版的火候，若有矛盾，请原样并列，不能替作者选一方。相同或没有依据就省略。
+每条至少引用两条相关原句，在 evidence_ids 填原始 S 编号。text 只写可直接印在菜谱上的中文短句。"""
+
+
+def trial_context(lines):
+    from .asr import stamp
+
+    speech = [r for r in lines if r["source"] in ("旁白", "字幕") and r.get("origin") != "参考资料画面"]
+    mistakes = [r["start"] for r in speech if TRIAL.search(r["text"])]
+    if not mistakes:
+        return []
+    rows = [
+        r
+        for r in speech
+        if TRIAL.search(r["text"])
+        or (any(-8 <= r["start"] - t <= 55 for t in mistakes) and CORRECTION.search(r["text"]))
+    ]
+    rows += author_recipe_lines(lines)
+    # 旁白和画面字幕同说一句时，只留一处；作者的片尾完整操作另列。
+    seen = set()
+    selected = []
+    for r in rows:
+        label = re.sub(r"\W", "", r["text"])
+        if label and label not in seen and len(r["text"]) < 350:
+            seen.add(label)
+            selected.append((r["id"], stamp(r["start"]), r["source"], r["text"]))
+    return selected
+
+
+def review_trials(job, draft, lines, metrics):
+    context = trial_context(lines)
+    if not context:
+        return draft
+    text = "\n".join(f"[{rid} {time}] {kind}：{words}" for rid, time, kind, words in context)
+    if estimate_tokens(text, job.parent) > 2200:
+        pieces = split_records(text, 2000, job.parent)
+    else:
+        pieces = [text]
+    by_id = {rid: time for rid, time, _, _ in context}
+    tips = []
+    for piece in pieces:
+        signature = sha256(json.dumps([MODEL, REVIEW_PROMPT, piece], ensure_ascii=False).encode()).hexdigest()
+        cache = job / "qwen" / ("review-" + signature + ".json")
+        if cache.is_file():
+            saved = read_json(cache)
+            result = saved["result"]
+            validate(result, REVIEW)
+            metrics.extend({**m, "cached": True} for m in saved["metrics"])
+        else:
+            start = len(metrics)
+            result = request_json(job, "review", REVIEW_PROMPT, piece, REVIEW, 540, metrics)
+            write_json(cache, {"result": result, "metrics": metrics[start:]})
+        for finding in result["findings"]:
+            ids = list(dict.fromkeys(finding["evidence_ids"]))
+            if len(ids) >= 2 and all(r in by_id and f"[{r} " in piece for r in ids):
+                times = "、".join(dict.fromkeys(by_id[r] for r in ids))
+                tips.append(f"{finding['text']}（{times}）")
+    return {**draft, "tips": list(dict.fromkeys([*tips, *draft["tips"]]))}
 
 
 def generate(job, user_text, timeline, *, lines=None, frames=False):

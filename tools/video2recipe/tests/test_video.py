@@ -218,6 +218,24 @@ class VideoTests(unittest.TestCase):
         self.assertTrue(all(r["boxes"] for r in outputs[0]))
         self.assertEqual([r["time"] for r in outputs[0]], [i / 2 for i in range(8)])
 
+    def test_trial_review_requires_grounded_citations_and_survives_retry(self):
+        lines = [
+            {"id": f"S{i:03}", "start": t, "end": t + 1, "text": words, "source": "旁白"}
+            for i, (t, words) in enumerate(
+                [(10, "蛋液流速不够均匀"), (20, "换上小嘴的工具"), (31, "转成中火轻轻拨弄")], 1
+            )
+        ]
+        (self.root / "qwen").mkdir()
+        valid = {"text": "流速不匀时改用窄嘴工具。", "evidence_ids": ["S001", "S002"]}
+        invalid = {"text": "无来源的改动", "evidence_ids": ["S003", "S999"]}
+        with patch.object(qwen, "request_json", return_value={"findings": [valid, invalid]}) as api:
+            result = qwen.review_trials(self.root, example(), lines, [])
+            again = qwen.review_trials(self.root, example(), lines, [])
+        self.assertEqual(api.call_count, 1)
+        self.assertEqual(result["tips"], again["tips"])
+        self.assertIn("00:10、00:20", result["tips"][0])
+        self.assertNotIn("无来源的改动", "".join(result["tips"]))
+
     def test_new_download_is_polled_until_the_requested_file_exists(self):
         v = self.root / "new.mp4"
         v.touch()

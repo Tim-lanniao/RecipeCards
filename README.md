@@ -42,6 +42,8 @@
 
 工具会读取整段视频的画面文字，把用料字卡、字幕、旁白和简介按时间编号，再交给本机千问整理。较长的记录分段提取，再汇总成卡。用量不同或证据不足的条目会标「待核」。在导入日志中打开 `report.md`，可以逐项查看原句、时间和对应字卡。数字写在画面上的教材默认就会做 OCR。「附关键帧拼图」另外给千问提供少量带时间的画面，供核对动作顺序。
 
+教材出现失败尝试和后续修正时，工具会把相关原句和作者的片尾配方交给千问再核对一次。每条补充提示都要能追到至少两处原句。卡片会带上这些时间，方便回看操作或比较两处不同的火候。
+
 ```powershell
 .\tools\video2recipe.cmd run "D:\教材\一道菜.mp4" "https://www.bilibili.com/video/BVxxxxxxxxxx" --manage-qwen
 .\tools\video2recipe.cmd prepare "D:\教材\一道菜.mp4" --whisper-model turbo

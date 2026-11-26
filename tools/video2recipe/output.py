@@ -10,7 +10,7 @@ from RecipeCards.model import Recipe, Settings, Store
 from .asr import stamp
 from .common import VideoError, read_json, write_json
 from .evidence import apply_evidence, mark_reference_images, normalize
-from .qwen import generate, validate
+from .qwen import generate, review_trials, trial_context, validate
 
 
 def make_recipe(data, checks, source):
@@ -71,7 +71,9 @@ def render_report(recipe, checks, source, preparation, metrics):
         )
     for i, metric in enumerate(metrics, 1):
         usage = metric["usage"]
-        stage = {"notes": "分段笔记", "recipe": "菜谱汇总"}.get(metric.get("stage"), "菜谱汇总")
+        stage = {"notes": "分段笔记", "recipe": "菜谱汇总", "review": "试做与火候复核"}.get(
+            metric.get("stage"), "菜谱汇总"
+        )
         visual = "，附关键帧拼图" if metric.get("image") else ""
         reused = "，复用已存笔记" if metric.get("cached") else ""
         out.append(
@@ -123,6 +125,17 @@ def prompt_records(lines):
     return selected
 
 
+def needs_model(job, frames):
+    cache = job / ("draft-frames.json" if frames else "draft.json")
+    if not (job / "prepare.json").is_file():
+        return False
+    if not cache.is_file():
+        return True
+    if read_json(cache).get("trial_reviewed"):
+        return False
+    return bool(trial_context(mark_reference_images(read_json(job / "prepare.json")["lines"])))
+
+
 def _build(job, library, frames):
     source = read_json(job / "source.json")
     if not re.fullmatch(r"[0-9a-f]{12}", source["id"]):
@@ -146,7 +159,12 @@ def _build(job, library, frames):
         hint = f"\n视频标签（仅供分类）：{tags}" if tags else ""
         user_text = f"视频：{source.get('title') or Path(source['path']).stem}\n时长：{stamp(duration)}{hint}\n\n文字记录：\n{model_timeline}"
         data, metrics = generate(job, user_text, model_timeline, lines=preparation["lines"], frames=frames)
-        write_json(cache, {"result": data, "metrics": metrics})
+        saved = {"result": data, "metrics": metrics}
+        write_json(cache, saved)
+
+    if not saved.get("trial_reviewed"):
+        data = review_trials(job, data, preparation["lines"], metrics)
+        write_json(cache, {"result": data, "metrics": metrics, "trial_reviewed": True})
 
     data, checks = apply_evidence(data, preparation["lines"])
     recipe = make_recipe(data, checks, source)

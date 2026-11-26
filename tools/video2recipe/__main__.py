@@ -8,7 +8,7 @@ from pathlib import Path
 from filelock import FileLock, Timeout
 
 from .common import GPU_LOCK, WORK_ROOT, VideoError, write_json
-from .output import build
+from .output import build, needs_model
 from .pipeline import clean_job, prepare_many, service_session
 
 
@@ -62,10 +62,7 @@ def main(argv=None):
                 jobs = args.jobs
             if args.action != "prepare":
                 with ExitStack() as stack:
-                    if any(
-                        not (j / ("draft-frames.json" if args.frames else "draft.json")).is_file()
-                        for j in jobs
-                    ):
+                    if any(needs_model(j, args.frames) for j in jobs):
                         stack.enter_context(FileLock(str(GPU_LOCK), timeout=0))
                         session.ensure()
                     for job in jobs:
