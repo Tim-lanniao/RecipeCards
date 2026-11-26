@@ -21,6 +21,7 @@ from .cardlayout import LayoutCache
 from .model import APP_NAME, Recipe, Store, resource_path
 from .preview import PagePreview, PreviewItem
 from .settings_dialog import SettingsDialog
+from .video_import import VideoImportDialog
 
 HINT_ING = ("每行一种原料，名称和用量之间空一格，例如：\n"
             "五花肉 500g\n生姜 3片\n盐 适量\n\n"
@@ -47,6 +48,7 @@ class MainWindow(QMainWindow):
         self.sheet_index = 0
         self._loading = False
         self._settings_dlg: SettingsDialog | None = None
+        self._video_dlg = None
         self.collator = QCollator(QLocale(QLocale.Language.Chinese, QLocale.Country.China))
 
         self.setWindowTitle(APP_NAME)
@@ -256,6 +258,8 @@ class MainWindow(QMainWindow):
             return a
         act("新建", self.new_recipe, "Ctrl+N", "新建菜谱 (Ctrl+N)")
         act("复制", self.duplicate_recipe, "Ctrl+D", "复制当前菜谱 (Ctrl+D)")
+        act("从视频导入…", self.open_video)
+        act("重新读取菜谱库", self.reload_library, "F5")
         tb.addSeparator()
         act("排版设置", self.open_settings, "Ctrl+,", "卡片尺寸、双面、主题、字号 (Ctrl+,)")
         tb.addSeparator()
@@ -408,7 +412,7 @@ class MainWindow(QMainWindow):
 
     def flush_saves(self):
         if not self.dirty:
-            return
+            return True
         failed = []
         for rid in list(self.dirty):
             r = self.recipes.get(rid)
@@ -416,13 +420,39 @@ class MainWindow(QMainWindow):
                 continue
             try:
                 self.store.save(r)
+                self.dirty.discard(rid)
             except Exception as e:
                 failed.append(f"{r.display_title}: {e}")
-        self.dirty.clear()
         if failed:
             QMessageBox.warning(self, "保存失败", "\n".join(failed))
-        else:
-            self.statusBar().showMessage("已自动保存", 2000)
+            return False
+        self.statusBar().showMessage("已自动保存", 2000)
+        return True
+
+    def open_video(self):
+        if self._video_dlg is None:
+            self._video_dlg = VideoImportDialog(self)
+            self._video_dlg.library_changed.connect(self.reload_library)
+        self._video_dlg.show()
+        self._video_dlg.raise_()
+
+    def reload_library(self):
+        if not self.flush_saves():
+            return
+        before = set(self.recipes)
+        self.recipes = {r.id: r for r in self.store.load_all()}
+        added = self.recipes.keys() - before
+        selected = max(added, key=lambda rid: self.recipes[rid].updated) if added else self.current_id
+        self.current_id = None
+        self.cache.clear()
+        self.reload_list(selected)
+        if self.current_id is None:
+            if self.list.count():
+                self.list.setCurrentRow(0)
+            else:
+                self._set_editor_enabled(False)
+        self._schedule_preview()
+        self.statusBar().showMessage(f'已重新读取菜谱库，新增 {len(added)} 份',5000)
 
     def new_recipe(self):
         self.flush_saves()
@@ -736,6 +766,10 @@ class MainWindow(QMainWindow):
             f"菜谱保存在：{self.store.recipe_dir}"))
 
     def closeEvent(self, ev):
+        if self._video_dlg and self._video_dlg.running():
+            ev.ignore()
+            self.statusBar().showMessage("视频仍在导入，任务结束后可以退出。",6000)
+            return
         self.flush_saves()
         try:
             self.store.save_settings()

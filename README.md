@@ -32,6 +32,26 @@
 
 > 在 GitHub Actions 里手动运行 **Build Windows exe** 可构建单文件 `RecipeCards.exe`。本地安装好构建依赖后，也可以运行 `.venv\Scripts\python.exe -m PyInstaller RecipeCards.spec -- --onefile` 生成相同格式的可执行文件。
 
+### 从做菜视频生成菜谱
+
+在工具栏点 **从视频导入…**，选择一个或多个本地文件，或每行粘贴一个 B 站视频链接、分享文本或 BV 号。点 **开始导入** 后可以继续编辑其他菜谱。导入完成时左侧菜谱库会自动刷新，也可按 **F5** 手动刷新。合集默认取链接指向的一集，勾选「导入全部分集」可逐集建卡。
+
+1. 源码版直接运行根目录的 `setup-video.cmd`。使用 EXE 时，下载同一 Release 的视频工具 ZIP，完整解压到 EXE 旁边，再双击其中的 `setup-video.cmd`。解压在其他位置时，在导入窗口点「选择视频工具…」，选中解压后的 `tools\video2recipe.cmd`。[下载独立视频工具](https://github.com/Tim-lanniao/RecipeCards/releases/latest/download/RecipeCards-video-tools.zip)
+2. 视频工具需要 Windows、Python 3.10+、PATH 中的 `ffmpeg` 和 `ffprobe`，以及本机带结构化输出能力的千问服务。默认使用回环端口 `18081`、模型 `qwen3.8-flash-next-iq3_s`、8192 token 上下文。已有部署可通过环境变量 `RECIPECARDS_QWEN_PORT`、`RECIPECARDS_QWEN_MODEL` 指定端口及模型。自定义启停脚本使用 `RECIPECARDS_QWEN_START`、`RECIPECARDS_QWEN_STOP`，或取消自动启停并自行运行服务。
+3. 导入 B 站链接时，先在 Bili23 Downloader 的「设置 → 高级 → MCP 服务器」启用本机服务。人工中文字幕优先，其次使用 AI 中文字幕。有音轨且缺少字幕时，需要 PATH 中的 GPU 版 `whisper`、NVIDIA GPU 和本地缓存的 `large-v3` 或 `turbo` 权重。共享 GPU 锁可由 `RECIPECARDS_GPU_LOCK` 指定。无声视频可以直接识别画面字卡。
+
+工具会读取整段视频的画面文字，把用料字卡、字幕、旁白和简介按时间编号，再交给本机千问整理。较长的记录分段提取，再汇总成卡。用量不同或证据不足的条目会标「待核」。在导入日志中打开 `report.md`，可以逐项查看原句、时间和对应字卡。数字写在画面上的教材默认就会做 OCR。「附关键帧拼图」另外给千问提供少量带时间的画面，供核对动作顺序。
+
+```powershell
+.\tools\video2recipe.cmd run "D:\教材\一道菜.mp4" "https://www.bilibili.com/video/BVxxxxxxxxxx" --manage-qwen
+.\tools\video2recipe.cmd prepare "D:\教材\一道菜.mp4" --whisper-model turbo
+.\tools\video2recipe.cmd build "上一步打印的工作目录" --manage-qwen --frames
+```
+
+工作目录默认在 `%LOCALAPPDATA%\RecipeCards\video2recipe`。用 `--work-root` 指定其他目录，或用 `--library-dir` 写入单独的菜谱库。重复构建同一个工作目录沿用原 ID，并保留已在界面中修改的菜谱。`--keep` 保留音轨和所有候选帧，`--clean` 可在成功入库后清理该次任务及其核对报告。源视频保存在原来的位置。
+
+若启用了自动启停，又没有设置环境变量，工具会使用 `%LOCALAPPDATA%\RecipeCards\video2recipe\start.cmd` 和同目录的 `stop.cmd`。可用这两个脚本调用已有的本机模型服务。完成后会恢复导入前的服务状态。
+
 ## 原料怎么写
 
 | 写法 | 识别结果 |

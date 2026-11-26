@@ -19,9 +19,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
       - name: Build
-        run: pyinstaller --noconfirm --clean RecipeCards.spec -- --onefile
+        run: |
+          pyinstaller --noconfirm --clean RecipeCards.spec -- --onefile
+          python tools/package_video_tools.py
       - uses: actions/upload-artifact@v4
         with:
           name: RecipeCards-windows
-          path: dist/RecipeCards.exe
+          path: |
+            dist/RecipeCards.exe
+            dist/RecipeCards-video-tools.zip
           if-no-files-found: error
